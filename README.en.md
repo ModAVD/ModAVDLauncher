@@ -48,7 +48,7 @@ python -I scripts/test_verify_release_apk.py
 
 The verifier checks the filename, SHA-256 of the entire release APK, manifest package and versions, v2 and v3 signatures, and a single signing certificate. The release certificate SHA-256 is `d18cca3c1982149349f164d28e02490b2eb694e44d56834fa02a1062eb42e823`.
 
-It then rebuilds with a temporary development key and compares all entry names and uncompressed bytes. The two APKs may differ in signing blocks, compression and ZIP timestamps. The rebuild needs no release key and cleans up its temporary files on exit. This version was verified with JDK 21 and Android 36 platform revision 2.
+It then rebuilds with a temporary development key and compares all entry names and uncompressed bytes. The two APKs may differ in signing blocks, compression and ZIP timestamps. The rebuild needs no release key and cleans up its temporary files on exit. This version was verified with JDK 21 and Android 36 platform revision 2. The release APK was re-signed on 2026-12-13 because the original signed file was lost, using JDK 25.0.4 and build-tools 36.1.0.
 
 ## Contributing and license
 
