@@ -5,8 +5,8 @@
 #   pwsh -NoProfile -File .\build.ps1 -SdkRoot <SDK root>
 #
 # Signing: -KeyStore (PKCS12, alias -KeyAlias), password read from -KeyPassFile (default <KeyStore>.pass). Without
-# -KeyStore a development key out\keys\dev.p12 is generated on first use. The release build signs with the
-# maintainer's private key; keys never go into git (out\ is ignored).
+# -KeyStore a development key <OutDir>\keys\dev.p12 is generated on first use. Keep official keys outside
+# the checkout and use a fresh output directory for each release.
 [CmdletBinding()]
 param(
     [string]$SdkRoot = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $env:ANDROID_SDK_ROOT }),
@@ -29,7 +29,8 @@ function Find-File([string]$Path) {
 
 if (-not $SdkRoot) { throw 'Pass -SdkRoot or set ANDROID_HOME.' }
 if (-not $OutDir) { $OutDir = Join-Path $PSScriptRoot 'out' }
-if (-not $PSBoundParameters.ContainsKey('KeyStore')) { $KeyStore = Join-Path $PSScriptRoot 'out\keys\dev.p12' }
+$OutDir = [IO.Path]::GetFullPath($OutDir)
+if (-not $PSBoundParameters.ContainsKey('KeyStore')) { $KeyStore = Join-Path $OutDir 'keys\dev.p12' }
 elseif (-not $KeyStore) { throw 'Empty -KeyStore' }
 $bt = Join-Path $SdkRoot 'build-tools\36.1.0'
 $aapt2 = Find-File (Join-Path $bt 'aapt2.exe')
@@ -51,7 +52,10 @@ $env:JAVA_HOME = $javaHome # d8.bat and apksigner.bat find java through it
 $ns = 'http://schemas.android.com/apk/res/android'
 $apkName = "$($manifest.manifest.package)_$($manifest.manifest.GetAttribute('versionCode', $ns)).apk"
 
-$OutDir = [IO.Path]::GetFullPath($OutDir)
+$apk = Join-Path $OutDir $apkName
+if ($PSBoundParameters.ContainsKey('KeyStore') -and (Test-Path -LiteralPath $apk)) {
+    throw "Refusing to overwrite $apk. Use a fresh -OutDir."
+}
 $obj = Join-Path $OutDir 'obj'
 if (Test-Path -LiteralPath $obj) { Remove-Item -LiteralPath $obj -Recurse -Force }
 $classes = Join-Path $obj 'classes'
@@ -88,7 +92,6 @@ Copy-Item -LiteralPath (Join-Path $obj 'base.apk') -Destination $unsigned
 Invoke-Tool $jar @('uf', $unsigned, '-C', $dex, 'classes.dex')
 $aligned = Join-Path $obj 'aligned.apk'
 Invoke-Tool $zipalign @('-f', '-p', '4', $unsigned, $aligned)
-$apk = Join-Path $OutDir $apkName
 Invoke-Tool $apksigner @('sign', '--ks', $KeyStore, '--ks-type', 'PKCS12', '--ks-key-alias', $KeyAlias,
     '--ks-pass', "file:$KeyPassFile", '--v1-signing-enabled', 'false', '--v2-signing-enabled', 'true',
     '--v3-signing-enabled', 'true', '--v4-signing-enabled', 'false', '--out', $apk, $aligned)
