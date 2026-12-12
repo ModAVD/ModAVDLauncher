@@ -1,0 +1,22 @@
+ModAVDLauncher (com.modavd.applist)
+
+Based on android-app-list by Alexey Grigorev
+https://github.com/alexeygrigorev/android-app-list
+Copyright (c) 2026 Alexey Grigorev
+
+ModAVD adapts the app list into an Android HOME activity with a sorted
+app grid, Home and Back key handling, a static mountain backdrop and
+an option to show the Android home screen wallpaper.
+
+Distributed under the MIT License (SPDX-License-Identifier: MIT).
+See LICENSE for the full text.
+
+---
+
+ModAVDLauncher（com.modavd.applist）
+
+基于 Alexey Grigorev 的 android-app-list，项目地址见上。
+ModAVD 将应用列表改为安卓主页，提供按名称排序的应用网格、主页键和返回键操作、
+静态山景背景，以及显示安卓主屏幕壁纸的选项。
+
+采用 MIT 许可，全文见 LICENSE。
