@@ -5,16 +5,25 @@ import android.app.AlertDialog;
 import android.app.WallpaperManager;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.LauncherApps;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.pm.ShortcutInfo;
 import android.graphics.Color;
+import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Process;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.GestureDetector;
@@ -29,6 +38,7 @@ import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -71,7 +81,7 @@ public final class MainActivity extends Activity {
         grid.setAdapter(adapter);
         grid.setOnItemClickListener((parent, view, position, id) -> launch(apps.get(position)));
         grid.setOnItemLongClickListener((parent, view, position, id) -> {
-            chooseBackdrop();
+            showAppMenu(apps.get(position), view);
             return true;
         });
         // GridView only dispatches item long clicks. Also handle the space below the last row.
@@ -118,8 +128,12 @@ public final class MainActivity extends Activity {
                 WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
     }
 
+    private boolean isZh() {
+        return getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
+    }
+
     private void chooseBackdrop() {
-        boolean zh = getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
+        boolean zh = isZh();
         boolean mountains = dusk.getVisibility() == View.VISIBLE;
         String toggle = mountains ? (zh ? "显示当前系统壁纸" : "Show current wallpaper")
                 : (zh ? "恢复山景背景" : "Restore mountain backdrop");
@@ -127,8 +141,8 @@ public final class MainActivity extends Activity {
                 .setTitle(zh ? "桌面背景" : "Home screen background")
                 .setItems(new String[] { zh ? "更换系统壁纸…" : "Change wallpaper…", toggle }, (dialog, which) -> {
                     if (which == 0) {
-                        if (!openPicker("android.settings.WALLPAPER_SETTINGS")
-                                && !openPicker(Intent.ACTION_SET_WALLPAPER)) {
+                        if (!startActivitySafely(new Intent("android.settings.WALLPAPER_SETTINGS"))
+                                && !startActivitySafely(new Intent(Intent.ACTION_SET_WALLPAPER))) {
                             Toast.makeText(this, zh ? "找不到系统壁纸设置" : "Wallpaper settings unavailable",
                                     Toast.LENGTH_SHORT).show();
                         }
@@ -140,12 +154,196 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
-    private boolean openPicker(String action) {
+    private boolean startActivitySafely(Intent intent) {
         try {
-            startActivity(new Intent(action));
+            startActivity(intent);
             return true;
         } catch (ActivityNotFoundException | SecurityException e) {
             return false;
+        }
+    }
+
+    private void showAppMenu(AppEntry entry, View anchor) {
+        boolean zh = isZh();
+        String packageName = entry.info.activityInfo.packageName;
+        LauncherApps launcherApps = (LauncherApps) getSystemService(LAUNCHER_APPS_SERVICE);
+        List<ShortcutInfo> shortcuts = loadShortcuts(launcherApps, entry);
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(0, dp(8), 0, dp(8));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(20), dp(12), dp(20), dp(12));
+        ImageView appIcon = new ImageView(this);
+        appIcon.setImageDrawable(entry.icon);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        iconLp.setMarginEnd(dp(14));
+        header.addView(appIcon, iconLp);
+        TextView title = new TextView(this);
+        title.setText(entry.label);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setMaxLines(1);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        container.addView(header);
+        container.addView(createDivider());
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list);
+        container.addView(scroll);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(container)
+                .create();
+
+        int densityDpi = getResources().getDisplayMetrics().densityDpi;
+        for (ShortcutInfo shortcut : shortcuts) {
+            CharSequence label = shortcut.getLongLabel();
+            if (TextUtils.isEmpty(label)) label = shortcut.getShortLabel();
+            if (TextUtils.isEmpty(label)) label = shortcut.getId();
+            Drawable icon = launcherApps.getShortcutIconDrawable(shortcut, densityDpi);
+            addMenuRow(list, icon, label, () -> {
+                dialog.dismiss();
+                launchShortcut(launcherApps, shortcut, anchor);
+            });
+        }
+        if (!shortcuts.isEmpty()) {
+            list.addView(createDivider());
+        }
+
+        addMenuRow(list, getDrawable(android.R.drawable.ic_menu_info_details),
+                zh ? "应用信息" : "App info", () -> {
+                    dialog.dismiss();
+                    openAppInfo(packageName);
+                });
+
+        if (canUninstall(entry)) {
+            addMenuRow(list, getDrawable(android.R.drawable.ic_menu_delete),
+                    zh ? "卸载" : "Uninstall", () -> {
+                        dialog.dismiss();
+                        uninstallApp(packageName);
+                    });
+        }
+
+        dialog.show();
+    }
+
+    private View createDivider() {
+        View divider = new View(this);
+        divider.setBackgroundColor(0x26888888);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        lp.topMargin = dp(4);
+        lp.bottomMargin = dp(4);
+        divider.setLayoutParams(lp);
+        return divider;
+    }
+
+    private void addMenuRow(LinearLayout parent, Drawable icon, CharSequence label, Runnable onClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(20), dp(10), dp(20), dp(10));
+        row.setMinimumHeight(dp(48));
+        TypedValue outValue = new TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, outValue, true)) {
+            row.setBackgroundResource(outValue.resourceId);
+        }
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(v -> onClick.run());
+
+        ImageView iconView = new ImageView(this);
+        if (icon != null) iconView.setImageDrawable(icon);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(24), dp(24));
+        iconLp.setMarginEnd(dp(16));
+        row.addView(iconView, iconLp);
+
+        TextView textView = new TextView(this);
+        textView.setText(label);
+        textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        textView.setMaxLines(1);
+        textView.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(textView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        parent.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private List<ShortcutInfo> loadShortcuts(LauncherApps launcherApps, AppEntry entry) {
+        if (launcherApps == null || !launcherApps.hasShortcutHostPermission()) {
+            return Collections.emptyList();
+        }
+        LauncherApps.ShortcutQuery query = new LauncherApps.ShortcutQuery();
+        query.setPackage(entry.info.activityInfo.packageName);
+        query.setActivity(new ComponentName(entry.info.activityInfo.packageName, entry.info.activityInfo.name));
+        query.setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC
+                | LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+                | LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED);
+        try {
+            List<ShortcutInfo> list = launcherApps.getShortcuts(query, Process.myUserHandle());
+            if (list == null || list.isEmpty()) return Collections.emptyList();
+            List<ShortcutInfo> enabled = new ArrayList<>();
+            for (ShortcutInfo s : list) {
+                if (s.isEnabled()) enabled.add(s);
+            }
+            Collections.sort(enabled, (a, b) -> {
+                if (a.isDeclaredInManifest() != b.isDeclaredInManifest()) {
+                    return a.isDeclaredInManifest() ? -1 : 1;
+                }
+                return Integer.compare(a.getRank(), b.getRank());
+            });
+            return enabled;
+        } catch (SecurityException | IllegalStateException e) {
+            return Collections.emptyList();
+        }
+    }
+
+    private void launchShortcut(LauncherApps launcherApps, ShortcutInfo shortcut, View anchor) {
+        if (launcherApps == null) return;
+        Rect bounds = null;
+        if (anchor != null) {
+            int[] loc = new int[2];
+            anchor.getLocationOnScreen(loc);
+            bounds = new Rect(loc[0], loc[1], loc[0] + anchor.getWidth(), loc[1] + anchor.getHeight());
+        }
+        try {
+            launcherApps.startShortcut(shortcut, bounds, null);
+        } catch (ActivityNotFoundException | IllegalStateException | SecurityException e) {
+            Toast.makeText(this, isZh() ? "无法打开快捷方式" : "Shortcut unavailable",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private boolean canUninstall(AppEntry entry) {
+        ApplicationInfo appInfo = entry.info.activityInfo.applicationInfo;
+        boolean isSystem = (appInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+        boolean isUpdatedSystem = (appInfo.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
+        return !isSystem || isUpdatedSystem;
+    }
+
+    private void openAppInfo(String packageName) {
+        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+        intent.setData(Uri.fromParts("package", packageName, null));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (!startActivitySafely(intent)) {
+            Toast.makeText(this, isZh() ? "无法打开应用信息" : "App info unavailable",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void uninstallApp(String packageName) {
+        Intent intent = new Intent(Intent.ACTION_DELETE);
+        intent.setData(Uri.fromParts("package", packageName, null));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (!startActivitySafely(intent)) {
+            Toast.makeText(this, isZh() ? "无法卸载此应用" : "Cannot uninstall app",
+                    Toast.LENGTH_SHORT).show();
         }
     }
 
