@@ -63,6 +63,7 @@ public final class MainActivity extends Activity {
     private static final String APP_ORDER = "appOrder";
     private final List<AppEntry> apps = new ArrayList<>();
     private AppAdapter adapter;
+    private FrameLayout root;
     private FrameLayout home;
     private GridView grid;
     private Dusk dusk;
@@ -131,10 +132,13 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
+        root = new FrameLayout(this);
+        dusk = new Dusk(this);
+        root.addView(dusk);
         home = new FrameLayout(this);
         home.setFitsSystemWindows(true);
-        dusk = new Dusk(this);
-        home.addView(dusk);
+        root.addView(home);
         grid = new GridView(this);
         grid.setColumnWidth(dp(112));
         grid.setNumColumns(GridView.AUTO_FIT);
@@ -174,7 +178,7 @@ public final class MainActivity extends Activity {
             return false;
         });
         home.addView(grid);
-        setContentView(home);
+        setContentView(root);
 
         registerReceiver(packagesChanged, packageFilter());
         registerReceiver(wallpaperChanged, new IntentFilter(Intent.ACTION_WALLPAPER_CHANGED));
@@ -207,9 +211,7 @@ public final class MainActivity extends Activity {
         }
         boolean mountains = prefs.getInt(DUSK_WALLPAPER_ID, 0) == id;
         dusk.setVisibility(mountains ? View.VISIBLE : View.GONE);
-        grid.setBackgroundColor(mountains ? Color.TRANSPARENT : 0x48000000);
-        getWindow().setFlags(mountains ? 0 : WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER,
-                WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
+        root.setBackgroundColor(mountains ? Color.TRANSPARENT : 0x48000000);
     }
 
     private boolean isZh() {
