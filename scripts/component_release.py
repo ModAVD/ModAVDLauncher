@@ -1,4 +1,4 @@
-"""Validate launcher release inputs and generate the public metadata locally."""
+"""Generate public Launcher metadata for an already validated release tag."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import hashlib
 from pathlib import Path
 import re
 import subprocess
-import xml.etree.ElementTree as ET
 
 
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
@@ -24,35 +23,6 @@ SECTIONS = (
 
 def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], encoding="utf-8")
-
-
-def version_key(version: str) -> tuple[int, ...]:
-    return tuple(map(int, version.split(".")))
-
-
-def previous_tag(version: str, tags: list[str]) -> str | None:
-    if VERSION.fullmatch(version) is None:
-        raise ValueError("version must be X.Y.Z without a v prefix")
-    candidates = [tag for tag in tags if tag.startswith("v") and VERSION.fullmatch(tag[1:])]
-    previous = max(candidates, key=lambda tag: (version_key(tag[1:]), tag), default=None)
-    if previous is not None and version_key(version) <= version_key(previous[1:]):
-        raise ValueError(f"v{version} must be greater than {previous}")
-    return previous
-
-
-def validate(version: str, ref: str, sha: str) -> tuple[str | None, str]:
-    if ref != "refs/heads/main":
-        raise ValueError("Dispatch the release from main")
-    if git("rev-parse", "HEAD").strip() != sha:
-        raise ValueError("Checkout does not match the main commit that triggered this run")
-    previous = previous_tag(version, git("tag", "--list").splitlines())
-    manifest = ET.parse("launcher/AndroidManifest.xml").getroot()
-    code = manifest.get(ANDROID + "versionCode", "")
-    if manifest.get("package") != PACKAGE or re.fullmatch(r"[1-9][0-9]*", code) is None:
-        raise ValueError("Invalid launcher package or versionCode")
-    if manifest.get(ANDROID + "versionName") != version:
-        raise ValueError("Manifest versionName differs from the requested version")
-    return previous, f"{PACKAGE}_{code}.apk"
 
 
 def release_notes(folder: Path, previous_names: set[str]) -> str:
@@ -97,26 +67,18 @@ def metadata(previous: str | None, apk: Path, notes: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("validate", "metadata"))
-    parser.add_argument("--version", required=True)
-    parser.add_argument("--ref", required=True)
-    parser.add_argument("--sha", required=True)
-    parser.add_argument("--github-output", type=Path)
-    parser.add_argument("--artifacts", type=Path)
-    parser.add_argument("--notes", type=Path)
+    parser.add_argument("--previous", default="")
+    parser.add_argument("--apk", required=True, type=Path)
+    parser.add_argument("--notes", required=True, type=Path)
     args = parser.parse_args()
     try:
-        previous, name = validate(args.version, args.ref, args.sha)
-        if args.command == "validate":
-            if args.github_output is None:
-                parser.error("validate requires --github-output")
-            with args.github_output.open("a", encoding="utf-8", newline="\n") as out:
-                out.write(f"apk={name}\n")
-        else:
-            if args.artifacts is None or args.notes is None:
-                parser.error("metadata requires --artifacts and --notes")
-            metadata(previous, args.artifacts / name, args.notes)
-    except (ValueError, OSError, ET.ParseError, subprocess.CalledProcessError) as exc:
+        previous = args.previous
+        if previous and (not previous.startswith("v") or not VERSION.fullmatch(previous[1:])):
+            raise ValueError("--previous must be empty or a numeric vX.Y.Z tag")
+        if not re.fullmatch(r"com\.modavd\.applist_[1-9][0-9]*\.apk", args.apk.name):
+            raise ValueError("Invalid launcher APK name")
+        metadata(previous, args.apk, args.notes)
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Launcher release validation failed: {exc}\n")
 
 

@@ -26,13 +26,23 @@ On Windows, install PowerShell 5.1 or later, JDK 17 or later, and the Android SD
 .\build.ps1 -SdkRoot $env:ANDROID_HOME
 ```
 
-The current version is `1.3.0` (`versionCode=4`). The default output is `out\com.modavd.applist_4.apk`. If you omit `-KeyStore`, the first build generates a development key under `keys\` in the output directory. Set `-OutDir` to keep both the build and development key in a temporary directory. Test on a new instance because a development build cannot replace a release signed with a different key.
+For a development build, the APK name follows the version code in the committed manifest (`out\com.modavd.applist_<versionCode>.apk`). If you omit `-KeyStore`, the first build generates a development key under `keys\` in the output directory. Set `-OutDir` to keep both the build and development key in a temporary directory. Test on a new instance because a development build cannot replace a release signed with a different key.
 
 ## Signing and distribution with ModAVD
 
-1. Bump `versionName` in the manifest and increment the launcher's own `versionCode` by one. For user-visible changes, add a [two-line change note](changelog.d/README.md). Bump the minor version for an addition or removal and the patch version for fixes or changes only. Bump the major version only when the maintainer decides to.
-2. After merging into `main`, the maintainer runs the [Release workflow](.github/workflows/release.yml) from `main` with the new version without `v` (for example `1.3.0`). CI signs with the official key shared with the host input method, verifies the certificate, and publishes the APK plus `SHA256SUMS.txt` as a GitHub Release. Signing secrets are managed by the organization and are not needed for development builds.
-3. ModAVD packages the APK from that Release at the tag pinned in `tools/pubrel/config/components.json`. ModAVDManager reads the launcher's version and checksum from the installed package's `modavd-manifest.json`; no manager constant needs changing.
+Contributors with Write access can release by pushing a new `vX.Y.Z` tag on a merged commit of the organization repository's `main`. No version-bump PR is needed. Make sure all user-visible changes have bilingual `changelog.d/` fragments. Bump minor for an addition (`feat`) or removal (`remove`), patch for fixes (`fix`) or changes (`change`) only, and major only at the maintainer's direction.
+
+Replace `vX.Y.Z` with the new version and run from the intended `main` commit, with `origin` pointing to the organization repository:
+
+```sh
+git tag vX.Y.Z && git push origin vX.Y.Z
+```
+
+Do not create a draft Release in the web UI to make the tag. CI accepts only tags on `main` history, uses the existing tag, and generates the notes added since the previous tag and `SHA256SUMS.txt`.
+
+`gh release create` first creates a draft while uploading assets. If an upload fails and leaves that draft behind, delete only the draft Release (keep the existing tag), then retry the workflow.
+
+The checkout's manifest version is for development only. Release CI derives `versionName` and `versionCode = major × 10000 + minor × 100 + patch` from the tag; `v1.4.1` would produce `com.modavd.applist_10401.apk`. CI uses the same official signing key as HostIME, verifies the certificate and uploads the APK and checksum. The package manifest supplies the version and checksum to ModAVDManager.
 
 The matching manager installs the launcher as Home on the first boot. Existing instances switch on a cold boot only if the manager's record and Android's default Home still agree on µLauncher or Pixel Launcher. Taking over a running instance or completing an interrupted setup skips migration. See [ModAVD/ModAVD#385](https://github.com/ModAVD/ModAVD/issues/385).
 
@@ -41,7 +51,10 @@ The matching manager installs the launcher as Home on the first boot. Existing i
 From a checkout or extracted source archive of the matching commit, use Python 3.10 or later and PowerShell 7 (`pwsh`). Download the APK and `SHA256SUMS.txt` from the same GitHub Release into this directory. The first command checks the actual APK. The second runs the verifier's unit tests.
 
 ```powershell
-python -I scripts/verify_release_apk.py --release-apk .\com.modavd.applist_4.apk --checksums .\SHA256SUMS.txt --sdk-root $env:ANDROID_HOME
+$tag = 'vX.Y.Z' # Use the real tag; skip the next line for a pre-tag-driven release.
+python -I scripts/tag_release.py android-version $tag launcher/AndroidManifest.xml
+$apk = '.\com.modavd.applist_10401.apk' # Use the actual downloaded APK filename.
+python -I scripts/verify_release_apk.py --release-apk $apk --checksums .\SHA256SUMS.txt --sdk-root $env:ANDROID_HOME
 python -I scripts/test_verify_release_apk.py
 ```
 
