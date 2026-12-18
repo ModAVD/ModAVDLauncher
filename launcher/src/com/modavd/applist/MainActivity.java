@@ -33,6 +33,7 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -70,6 +71,8 @@ public final class MainActivity extends Activity {
     private Dusk dusk;
 
     private int touchSlop;
+    private boolean gridTouchActive;
+    private long gridConfirmDownTime = -1L;
     private int pendingLongPressPosition = AdapterView.INVALID_POSITION;
     private float dragStartX;
     private float dragStartY;
@@ -78,6 +81,7 @@ public final class MainActivity extends Activity {
     private FrameLayout menuOverlay;
     private View menuCard;
     private View menuAnchor;
+    private int menuAnchorPosition = AdapterView.INVALID_POSITION;
     private boolean menuBelow;
 
     private static final long REORDER_DWELL_MS = 35L;
@@ -155,11 +159,21 @@ public final class MainActivity extends Activity {
         grid.setAdapter(adapter);
         grid.setOnItemClickListener((parent, view, position, id) -> launch(apps.get(position)));
         grid.setOnItemLongClickListener((parent, view, position, id) -> {
-            pendingLongPressPosition = position;
-            dragStartX = lastTouchX;
-            dragStartY = lastTouchY;
-            showAppMenu(apps.get(position), view);
+            boolean fromTouch = gridTouchActive && grid.isInTouchMode();
+            showAppMenu(apps.get(position), view, position, !fromTouch);
+            if (fromTouch) {
+                pendingLongPressPosition = position;
+                dragStartX = lastTouchX;
+                dragStartY = lastTouchY;
+            }
             return true;
+        });
+        grid.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(AbsListView view, int state) {
+                if (menuOverlay != null && state != SCROLL_STATE_IDLE) dismissAppMenu(false);
+            }
+
+            @Override public void onScroll(AbsListView view, int firstVisible, int visibleCount, int totalCount) {}
         });
         // GridView only dispatches item long clicks. Also handle empty space and drag-to-reorder.
         GestureDetector emptySpace = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
@@ -172,6 +186,13 @@ public final class MainActivity extends Activity {
             }
         });
         grid.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                gridTouchActive = true;
+                pendingLongPressPosition = AdapterView.INVALID_POSITION;
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                gridTouchActive = false;
+            }
             lastTouchX = event.getX();
             lastTouchY = event.getY();
             if (handleDragTouch(event)) {
@@ -194,7 +215,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        pendingLongPressPosition = AdapterView.INVALID_POSITION;
+        gridTouchActive = false;
+        gridConfirmDownTime = -1L;
         dismissAppMenu(false);
         finishDrag(false, false);
         super.onPause();
@@ -257,6 +279,8 @@ public final class MainActivity extends Activity {
     }
 
     private void dismissAppMenu(boolean animate, boolean restoreAnchor) {
+        pendingLongPressPosition = AdapterView.INVALID_POSITION;
+        menuAnchorPosition = AdapterView.INVALID_POSITION;
         if (menuAnchor != null) {
             menuAnchor.animate().cancel();
             if (restoreAnchor) {
@@ -277,6 +301,7 @@ public final class MainActivity extends Activity {
         menuOverlay = null;
         menuCard = null;
         if (overlay == null) return;
+        if (card != null && card.hasFocus() && !grid.isInTouchMode()) grid.requestFocus();
         if (!animate || card == null) {
             home.removeView(overlay);
             return;
@@ -319,7 +344,7 @@ public final class MainActivity extends Activity {
         };
     }
 
-    private void showAppMenu(AppEntry entry, View anchor) {
+    private void showAppMenu(AppEntry entry, View anchor, int position, boolean focusMenu) {
         dismissAppMenu(false);
         boolean zh = isZh();
         boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
@@ -450,7 +475,9 @@ public final class MainActivity extends Activity {
         menuOverlay = overlay;
         menuCard = wrapper;
         menuAnchor = anchor;
+        menuAnchorPosition = position;
         menuBelow = below;
+        if (focusMenu) list.getChildAt(0).requestFocus();
 
         anchor.animate().scaleX(1.08f).scaleY(1.08f).setDuration(150).setInterpolator(easeOut).start();
 
@@ -601,6 +628,34 @@ public final class MainActivity extends Activity {
         startActivity(intent);
     }
 
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        int code = event.getKeyCode();
+        if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            boolean openingKey = gridConfirmDownTime == event.getDownTime();
+            if (event.getAction() == KeyEvent.ACTION_UP && openingKey) {
+                gridConfirmDownTime = -1L;
+            }
+            if (menuOverlay != null) {
+                // The key which opened the menu must not also select its first action.
+                // A fresh confirm is only delivered to a focused menu row, never to the grid.
+                if (openingKey || !menuCard.hasFocus()) return true;
+            } else if (event.getAction() == KeyEvent.ACTION_DOWN
+                    && event.getRepeatCount() == 0 && grid.hasFocus()) {
+                gridConfirmDownTime = event.getDownTime();
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (menuOverlay != null && event.getActionMasked() == MotionEvent.ACTION_SCROLL) {
+            dismissAppMenu(false);
+            return true;
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
     private void cancelGridTouch(MotionEvent source) {
         MotionEvent cancel = MotionEvent.obtain(source);
         cancel.setAction(MotionEvent.ACTION_CANCEL);
@@ -633,6 +688,10 @@ public final class MainActivity extends Activity {
                     cancelGridTouch(event);
                     return true;
                 }
+                // A short final move may still be waiting for the dwell callback.
+                reorderAt(event.getX(), event.getY());
+                grid.removeCallbacks(pendingReorderRunnable);
+                pendingReorderRunnable.run();
                 finishDrag(true, true);
                 return true;
             case MotionEvent.ACTION_CANCEL:
@@ -660,7 +719,15 @@ public final class MainActivity extends Activity {
         focused.setStroke(dp(1), 0x80FFFFFF);
         focused.setCornerRadius(dp(16));
 
+        GradientDrawable pressed = new GradientDrawable();
+        pressed.setColor(0x4DFFFFFF);
+        pressed.setStroke(dp(1), 0xA6FFFFFF);
+        pressed.setCornerRadius(dp(16));
+
         StateListDrawable selector = new StateListDrawable();
+        selector.addState(
+                new int[] { android.R.attr.state_pressed, android.R.attr.state_enabled },
+                pressed);
         selector.addState(
                 new int[] { android.R.attr.state_focused, android.R.attr.state_enabled },
                 focused);
@@ -927,6 +994,7 @@ public final class MainActivity extends Activity {
         int pos = draggingPosition;
         draggingPosition = AdapterView.INVALID_POSITION;
 
+        boolean orderChanged = preDragApps != null && !apps.equals(preDragApps);
         boolean restoredOrder = false;
         if (!save && preDragApps != null) {
             if (pos != preDragPosition || !apps.equals(preDragApps)) {
@@ -966,7 +1034,7 @@ public final class MainActivity extends Activity {
         View targetCell = (pos != AdapterView.INVALID_POSITION && grid != null)
                 ? grid.getChildAt(pos - grid.getFirstVisiblePosition())
                 : null;
-        if (save && pos != AdapterView.INVALID_POSITION) {
+        if (save && orderChanged && pos != AdapterView.INVALID_POSITION) {
             saveOrder();
         }
 
@@ -1134,10 +1202,10 @@ public final class MainActivity extends Activity {
             cell.animate().cancel();
             cell.setTranslationX(0f);
             cell.setTranslationY(0f);
-            if (cell != menuAnchor) {
-                cell.setScaleX(1f);
-                cell.setScaleY(1f);
-            }
+            boolean anchored = menuOverlay != null && position == menuAnchorPosition;
+            if (anchored) menuAnchor = cell;
+            cell.setScaleX(anchored ? 1.08f : 1f);
+            cell.setScaleY(anchored ? 1.08f : 1f);
             AppEntry entry = apps.get(position);
             cell.setTag(entry);
             bindAppCell(cell, entry);
