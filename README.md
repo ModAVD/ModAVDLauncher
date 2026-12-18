@@ -40,7 +40,9 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 
 不要在网页上建草稿 Release 来造标签。CI 只接受指向 `main` 历史的标签，发布时沿用该标签，自动生成上一个标签以来新增的公告和 `SHA256SUMS.txt`。
 
-仓库清单里的版本只供开发。正式版由 tag 得出 `versionName` 和 `versionCode = 主 × 10000 + 次 × 100 + 修订`；例如按新规则处理 `v1.4.0` 会得到 `com.modavd.applist_10400.apk`。CI 用与宿主输入法相同的签名密钥，核对证书后发布 APK 和校验表；管理器从整包清单读取版本和哈希。
+`gh release create` 带附件时先建草稿再上传；若上传失败留下草稿，重跑前先删除草稿 Release，保留原 tag。
+
+仓库清单里的版本只供开发。正式版由 tag 得出 `versionName` 和 `versionCode = 主 × 10000 + 次 × 100 + 修订`；例如 `v1.4.1` 会得到 `com.modavd.applist_10401.apk`。CI 用与宿主输入法相同的签名密钥，核对证书后发布 APK 和校验表；管理器从整包清单读取版本和哈希。
 
 配套管理器在首次开机时安装桌面并设为主页。老实例重新开机时，只有记录和安卓默认主页仍指向同一个 µLauncher 或 Pixel 桌面时才会迁移。接管运行中的实例、补做开机设置时都跳过迁移。详见 [ModAVD/ModAVD#385](https://github.com/ModAVD/ModAVD/issues/385)。
 
@@ -51,7 +53,7 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 ```powershell
 $tag = 'vX.Y.Z' # 换成实际标签；旧流程发出的历史版本跳过下一行。
 python -I scripts/tag_release.py android-version $tag launcher/AndroidManifest.xml
-$apk = '.\com.modavd.applist_10400.apk' # 换成实际下载的 APK 文件名.
+$apk = '.\com.modavd.applist_10401.apk' # 换成实际下载的 APK 文件名.
 python -I scripts/verify_release_apk.py --release-apk $apk --checksums .\SHA256SUMS.txt --sdk-root $env:ANDROID_HOME
 python -I scripts/test_verify_release_apk.py
 ```

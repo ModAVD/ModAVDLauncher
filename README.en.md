@@ -40,7 +40,9 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 
 Do not create a draft Release in the web UI to make the tag. CI accepts only tags on `main` history, uses the existing tag, and generates the notes added since the previous tag and `SHA256SUMS.txt`.
 
-The checkout's manifest version is for development only. Release CI derives `versionName` and `versionCode = major × 10000 + minor × 100 + patch` from the tag; a hypothetical `v1.4.0` would produce `com.modavd.applist_10400.apk`. CI uses the same official signing key as HostIME, verifies the certificate and uploads the APK and checksum. The package manifest supplies the version and checksum to ModAVDManager.
+`gh release create` first creates a draft while uploading assets. If an upload fails and leaves that draft behind, delete only the draft Release (keep the existing tag), then retry the workflow.
+
+The checkout's manifest version is for development only. Release CI derives `versionName` and `versionCode = major × 10000 + minor × 100 + patch` from the tag; `v1.4.1` would produce `com.modavd.applist_10401.apk`. CI uses the same official signing key as HostIME, verifies the certificate and uploads the APK and checksum. The package manifest supplies the version and checksum to ModAVDManager.
 
 The matching manager installs the launcher as Home on the first boot. Existing instances switch on a cold boot only if the manager's record and Android's default Home still agree on µLauncher or Pixel Launcher. Taking over a running instance or completing an interrupted setup skips migration. See [ModAVD/ModAVD#385](https://github.com/ModAVD/ModAVD/issues/385).
 
@@ -51,7 +53,7 @@ From a checkout or extracted source archive of the matching commit, use Python 3
 ```powershell
 $tag = 'vX.Y.Z' # Use the real tag; skip the next line for a pre-tag-driven release.
 python -I scripts/tag_release.py android-version $tag launcher/AndroidManifest.xml
-$apk = '.\com.modavd.applist_10400.apk' # Use the actual downloaded APK filename.
+$apk = '.\com.modavd.applist_10401.apk' # Use the actual downloaded APK filename.
 python -I scripts/verify_release_apk.py --release-apk $apk --checksums .\SHA256SUMS.txt --sdk-root $env:ANDROID_HOME
 python -I scripts/test_verify_release_apk.py
 ```
