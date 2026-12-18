@@ -1,0 +1,147 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Launcher version in X.Y.Z format (no v prefix)
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: launcher-release
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.repository == 'ModAVD/ModAVDLauncher'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      apk: ${{ steps.validate.outputs.apk }}
+    steps:
+      - name: Checkout the dispatch commit and tag history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate branch, source version, and tags
+        id: validate
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 -B -I -X utf8 scripts/component_release.py validate \
+            --version "$VERSION" --ref "$GITHUB_REF" --sha "$GITHUB_SHA" \
+            --github-output "$GITHUB_OUTPUT"
+
+  build:
+    if: github.repository == 'ModAVD/ModAVDLauncher' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the validated commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Temurin 25.0.4.1+1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25.0.4+1.1'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Select pinned Android SDK tools and platform
+        shell: pwsh
+        run: ./scripts/setup_ci_sdk.ps1
+      - name: Sign release APK
+        shell: pwsh
+        env:
+          TZ: CET-1
+          MODAVD_SIGNING_P12_B64: ${{ secrets.MODAVD_SIGNING_P12_B64 }}
+          MODAVD_SIGNING_P12_PASS: ${{ secrets.MODAVD_SIGNING_P12_PASS }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $private = Join-Path $env:RUNNER_TEMP ("launcher-signing-" + [guid]::NewGuid().ToString('N'))
+          $keystore = Join-Path $private 'release.p12'
+          $password = Join-Path $private 'release.pass'
+          try {
+            if (-not $env:MODAVD_SIGNING_P12_B64 -or -not $env:MODAVD_SIGNING_P12_PASS -or
+                $env:MODAVD_SIGNING_P12_PASS -match "[\r\n]") {
+              throw 'Release signing requires both configured secrets and a single-line password'
+            }
+            $null = New-Item -ItemType Directory -Path $private
+            [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:MODAVD_SIGNING_P12_B64))
+            [IO.File]::WriteAllText($password, $env:MODAVD_SIGNING_P12_PASS, [Text.UTF8Encoding]::new($false))
+            Remove-Item -LiteralPath Env:MODAVD_SIGNING_P12_B64,Env:MODAVD_SIGNING_P12_PASS
+            ./build.ps1 -SdkRoot $env:ANDROID_HOME -AndroidJar $env:LAUNCHER_ANDROID_JAR `
+              -OutDir (Join-Path $env:RUNNER_TEMP 'launcher-out') `
+              -KeyStore $keystore -KeyAlias modavd -KeyPassFile $password
+          } finally {
+            foreach ($path in @($password, $keystore, $private)) {
+              if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+            }
+          }
+      - name: Verify the release certificate and APK payload
+        shell: pwsh
+        env:
+          TZ: CET-1
+          APK_NAME: ${{ needs.validate.outputs.apk }}
+        run: |
+          $apk = Join-Path (Join-Path $env:RUNNER_TEMP 'launcher-out') $env:APK_NAME
+          python -B -I -X utf8 scripts/verify_release_apk.py --candidate --release-apk $apk `
+            --sdk-root $env:ANDROID_HOME --android-jar $env:LAUNCHER_ANDROID_JAR
+          exit $LASTEXITCODE
+      - name: Upload only the verified APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launcher-apk
+          path: ${{ runner.temp }}/launcher-out/${{ needs.validate.outputs.apk }}
+          if-no-files-found: error
+
+  publish:
+    if: github.repository == 'ModAVD/ModAVDLauncher' && github.ref == 'refs/heads/main'
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the validated commit and current tag history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download the verified APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: launcher-apk
+          path: ${{ runner.temp }}/launcher-apk
+      - name: Revalidate inputs and generate checksum and notes
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 -B -I -X utf8 scripts/component_release.py metadata \
+            --version "$VERSION" --ref "$GITHUB_REF" --sha "$GITHUB_SHA" \
+            --artifacts "$RUNNER_TEMP/launcher-apk" --notes "$RUNNER_TEMP/release-notes.md"
+      - name: Publish the release from the dispatch commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          APK_NAME: ${{ needs.validate.outputs.apk }}
+        run: |
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "ModAVDLauncher $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" \
+            "$RUNNER_TEMP/launcher-apk/$APK_NAME" "$RUNNER_TEMP/launcher-apk/SHA256SUMS.txt"

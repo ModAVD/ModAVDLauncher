@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 # Builds the app-list launcher (components\com.modavd.applist_<versionCode>.apk) without Gradle: Android SDK
 # build-tools 36.1.0 (aapt2, d8, zipalign, apksigner), platforms\android-36\android.jar and JDK 17 or newer.
 #
@@ -13,7 +13,8 @@ param(
     [string]$OutDir,
     [string]$KeyStore,
     [string]$KeyAlias = 'modavd-dev',
-    [string]$KeyPassFile
+    [string]$KeyPassFile,
+    [string]$AndroidJar
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -37,7 +38,8 @@ $aapt2 = Find-File (Join-Path $bt 'aapt2.exe')
 $d8 = Find-File (Join-Path $bt 'd8.bat')
 $zipalign = Find-File (Join-Path $bt 'zipalign.exe')
 $apksigner = Find-File (Join-Path $bt 'apksigner.bat')
-$androidJar = Find-File (Join-Path $SdkRoot 'platforms\android-36\android.jar')
+if (-not $AndroidJar) { $AndroidJar = Join-Path $SdkRoot 'platforms\android-36\android.jar' }
+$AndroidJar = Find-File $AndroidJar
 $javaHome = if ($env:JAVA_HOME -and (Test-Path -LiteralPath (Join-Path $env:JAVA_HOME 'bin\javac.exe'))) { $env:JAVA_HOME } else {
     $javacCmd = Get-Command javac.exe -ErrorAction SilentlyContinue
     if (-not $javacCmd) { throw 'No JDK: set JAVA_HOME or put javac on PATH' }
@@ -47,6 +49,7 @@ $javac = Find-File (Join-Path $javaHome 'bin\javac.exe')
 $jar = Find-File (Join-Path $javaHome 'bin\jar.exe')
 $keytool = Find-File (Join-Path $javaHome 'bin\keytool.exe')
 $env:JAVA_HOME = $javaHome # d8.bat and apksigner.bat find java through it
+$env:TZ = 'CET-1'
 
 [xml]$manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'launcher\AndroidManifest.xml') -Raw -Encoding UTF8
 $ns = 'http://schemas.android.com/apk/res/android'
@@ -83,18 +86,23 @@ if (-not (Test-Path -LiteralPath $KeyStore -PathType Leaf)) {
 
 Invoke-Tool $aapt2 @('link', '-o', (Join-Path $obj 'base.apk'), '-I', $androidJar,
     '--manifest', (Join-Path $PSScriptRoot 'launcher\AndroidManifest.xml'))
-$sources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'launcher\src') -Recurse -File -Filter *.java | ForEach-Object FullName)
+[string[]]$sources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'launcher\src') -Recurse -File -Filter *.java | ForEach-Object FullName)
+[Array]::Sort($sources, [StringComparer]::Ordinal)
 Invoke-Tool $javac (@('--release', '17', '-encoding', 'UTF-8', '-Xlint:all', '-classpath', $androidJar, '-d', $classes) + $sources)
-$classFiles = @(Get-ChildItem -LiteralPath $classes -Recurse -File -Filter *.class | ForEach-Object FullName)
+[string[]]$classFiles = @(Get-ChildItem -LiteralPath $classes -Recurse -File -Filter *.class | ForEach-Object FullName)
+[Array]::Sort($classFiles, [StringComparer]::Ordinal)
 Invoke-Tool $d8 (@('--release', '--min-api', '26', '--lib', $androidJar, '--output', $dex) + $classFiles)
 $unsigned = Join-Path $obj 'unsigned.apk'
 Copy-Item -LiteralPath (Join-Path $obj 'base.apk') -Destination $unsigned
-Invoke-Tool $jar @('uf', $unsigned, '-C', $dex, 'classes.dex')
+# The ZIP stores DOS local time; fix both the timestamp and the JVM time zone.
+Invoke-Tool $jar @('-J-Duser.timezone=GMT+01:00', '--update', '--file', $unsigned,
+    '--date=2000-01-01T00:00:00+01:00', '-C', $dex, 'classes.dex')
 $aligned = Join-Path $obj 'aligned.apk'
 Invoke-Tool $zipalign @('-f', '-p', '4', $unsigned, $aligned)
 Invoke-Tool $apksigner @('sign', '--ks', $KeyStore, '--ks-type', 'PKCS12', '--ks-key-alias', $KeyAlias,
     '--ks-pass', "file:$KeyPassFile", '--v1-signing-enabled', 'false', '--v2-signing-enabled', 'true',
     '--v3-signing-enabled', 'true', '--v4-signing-enabled', 'false', '--out', $apk, $aligned)
+Invoke-Tool $zipalign @('-c', '-p', '4', $apk)
 Invoke-Tool $apksigner @('verify', '--min-sdk-version', '26', $apk)
 $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
 Write-Host "$hash  $apkName ($((Get-Item -LiteralPath $apk).Length) bytes)"
