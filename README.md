@@ -26,13 +26,21 @@
 .\build.ps1 -SdkRoot $env:ANDROID_HOME
 ```
 
-当前版本为 `1.3.0`（`versionCode=4`），默认输出 `out\com.modavd.applist_4.apk`。省略 `-KeyStore` 时，脚本首次构建会在输出目录的 `keys\` 下生成开发密钥。指定 `-OutDir` 可以把产物和开发密钥一起放到临时目录。开发签名的 APK 不能覆盖正式签名的版本，请用新建的测试实例验证。
+开发构建按仓库清单的版本代码命名，默认输出 `out\com.modavd.applist_<versionCode>.apk`。省略 `-KeyStore` 时，脚本首次构建会在输出目录的 `keys\` 下生成开发密钥。指定 `-OutDir` 可以把产物和开发密钥一起放到临时目录。开发签名的 APK 不能覆盖正式签名的版本，请用新建的测试实例验证。
 
 ## 签名与随包分发
 
-1. 更新清单的 `versionName`，并把桌面自己的 `versionCode` 加一。用户看得见的改动加一份[两行更新说明](changelog.d/README.md)。有新增或移除就升第二位，只有修复或变更就升第三位；第一位由维护者决定。
-2. 合进 `main` 后，维护者从 `main` 触发 [Release 工作流](.github/workflows/release.yml)，输入不带 `v` 的新版本（例如 `1.3.0`）。CI 用与宿主输入法相同的正式密钥签名并校验证书，将 APK 和 `SHA256SUMS.txt` 附在 GitHub Release 上。签名密钥由组织管理，开发构建不需要正式密钥。
-3. ModAVD 根据 `tools/pubrel/config/components.json` 钉住的 tag，从对应 Release 取 APK 组装整包。管理器从整包的 `modavd-manifest.json` 读桌面版本和校验信息，不用同步改管理器常量。
+有写权限的人在组织仓库 `main` 的已合入提交上推新的 `vX.Y.Z` 标签就发版，不需要单独的改号 PR。发版前确认用户可见改动都带有 `changelog.d/` 中英说明。有新增（`feat`）或移除（`remove`）升第二位；只有修复（`fix`）或变更（`change`）升第三位；第一位只在维护者决定时升。
+
+下面用 `vX.Y.Z` 表示新版本；替换后，从要发布的 `main` 提交运行（`origin` 指向组织仓库）：
+
+```sh
+git tag vX.Y.Z && git push origin vX.Y.Z
+```
+
+不要在网页上建草稿 Release 来造标签。CI 只接受指向 `main` 历史的标签，发布时沿用该标签，自动生成上一个标签以来新增的公告和 `SHA256SUMS.txt`。
+
+仓库清单里的版本只供开发。正式版由 tag 得出 `versionName` 和 `versionCode = 主 × 10000 + 次 × 100 + 修订`；例如按新规则处理 `v1.4.0` 会得到 `com.modavd.applist_10400.apk`。CI 用与宿主输入法相同的签名密钥，核对证书后发布 APK 和校验表；管理器从整包清单读取版本和哈希。
 
 配套管理器在首次开机时安装桌面并设为主页。老实例重新开机时，只有记录和安卓默认主页仍指向同一个 µLauncher 或 Pixel 桌面时才会迁移。接管运行中的实例、补做开机设置时都跳过迁移。详见 [ModAVD/ModAVD#385](https://github.com/ModAVD/ModAVD/issues/385)。
 
@@ -41,7 +49,10 @@
 在对应提交的检出目录或源码归档解压目录中，使用 Python 3.10 以上和 PowerShell 7（`pwsh`）运行以下命令。把同一个 GitHub Release 的 APK 和 `SHA256SUMS.txt` 下载到该目录。第一条验证实际 APK，第二条只运行校验脚本的单元测试。
 
 ```powershell
-python -I scripts/verify_release_apk.py --release-apk .\com.modavd.applist_4.apk --checksums .\SHA256SUMS.txt --sdk-root $env:ANDROID_HOME
+$tag = 'vX.Y.Z' # 换成实际标签；旧流程发出的历史版本跳过下一行。
+python -I scripts/tag_release.py android-version $tag launcher/AndroidManifest.xml
+$apk = '.\com.modavd.applist_10400.apk' # 换成实际下载的 APK 文件名.
+python -I scripts/verify_release_apk.py --release-apk $apk --checksums .\SHA256SUMS.txt --sdk-root $env:ANDROID_HOME
 python -I scripts/test_verify_release_apk.py
 ```
 

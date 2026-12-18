@@ -21,14 +21,6 @@ class ComponentReleaseTests(unittest.TestCase):
     def add(self, name, content):
         (self.fragments / name).write_text(content, encoding="utf-8")
 
-    def test_numeric_version_order_and_tag_filter(self):
-        tags = ["v1.9.9", "v1.10.0", "v9.0.0-rc", "ksu-src-2.0.0", "v1.9", "upstream-v25.0.0"]
-        self.assertEqual(release.previous_tag("1.11.0", tags), "v1.10.0")
-        self.assertIsNone(release.previous_tag("1.3.0", ["upstream-1", "v2.0.0-rc"]))
-        for bad in ("v1.11.0", "1.11", "1.11.0\n", "1.10.0", "1.9.99", "01.010.000"):
-            with self.subTest(bad=bad), self.assertRaises(ValueError):
-                release.previous_tag(bad, tags)
-
     def test_first_release_and_only_new_fragments(self):
         self.add("README.md", "Instructions.")
         self.add("prior.fix.md", "旧条目\nOld note\n")
@@ -60,23 +52,6 @@ class ComponentReleaseTests(unittest.TestCase):
         digest = hashlib.sha256(apk.read_bytes()).hexdigest()
         self.assertEqual((self.root / "SHA256SUMS.txt").read_bytes(),
                          f"{digest}  {apk.name}\n".encode("ascii"))
-
-    def test_validate_rejects_nonmain_wrong_sha_version_or_existing_tag(self):
-        sha = "a" * 40
-        manifest = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-            package="com.modavd.applist" android:versionCode="4" android:versionName="1.3.0"/>'''
-        with patch.object(release.ET, "parse", return_value=release.ET.ElementTree(release.ET.fromstring(manifest))):
-            with patch.object(release, "git", side_effect=[sha, "v1.2.0"]):
-                self.assertEqual(release.validate("1.3.0", "refs/heads/main", sha),
-                                 ("v1.2.0", "com.modavd.applist_4.apk"))
-            with self.assertRaisesRegex(ValueError, "from main"):
-                release.validate("1.3.0", "refs/heads/side", sha)
-            with patch.object(release, "git", return_value="b" * 40), self.assertRaisesRegex(ValueError, "Checkout"):
-                release.validate("1.3.0", "refs/heads/main", sha)
-            for version, tag, error in (("1.4.0", "v1.2.0", "versionName"), ("1.3.0", "v1.3.0", "greater")):
-                with patch.object(release, "git", side_effect=[sha, tag]), self.assertRaisesRegex(ValueError, error):
-                    release.validate(version, "refs/heads/main", sha)
-
 
 if __name__ == "__main__":
     unittest.main()
