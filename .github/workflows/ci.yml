@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  apk-build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout without persistent credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Temurin 25.0.4.1+1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25.0.4+1.1'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Select pinned Android SDK tools and platform
+        shell: pwsh
+        run: ./scripts/setup_ci_sdk.ps1
+      - name: Build once with a development key
+        shell: pwsh
+        env:
+          TZ: CET-1
+        run: ./build.ps1 -SdkRoot $env:ANDROID_HOME -AndroidJar $env:LAUNCHER_ANDROID_JAR
+      - name: Test release validation and APK verification
+        shell: pwsh
+        run: |
+          python -B -I -X utf8 scripts/test_verify_release_apk.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -I -X utf8 scripts/test_component_release.py -v
+          exit $LASTEXITCODE

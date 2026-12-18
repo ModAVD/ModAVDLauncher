@@ -41,6 +41,25 @@ class ReleaseChecks(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify.release_info(self.root, apk)
 
+
+    def test_release_asset_checksum_and_candidate(self):
+        (self.root / "launcher").mkdir()
+        (self.root / "launcher/AndroidManifest.xml").write_text(
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+            'package="com.modavd.applist" android:versionCode="4" android:versionName="1.3.0"/>',
+            encoding="utf-8")
+        apk = self.root / "com.modavd.applist_4.apk"
+        apk.write_bytes(b"candidate")
+        self.assertEqual(verify.release_info(self.root, apk, candidate=True)[:2], ("4", "1.3.0"))
+        with self.assertRaises(ValueError):
+            verify.release_info(self.root, apk.with_name("wrong.apk"), candidate=True)
+        checksums = self.root / "SHA256SUMS.txt"
+        checksums.write_text(f"{hashlib.sha256(apk.read_bytes()).hexdigest()}  {apk.name}\n", encoding="utf-8")
+        self.assertEqual(verify.release_info(self.root, apk, checksums)[:2], ("4", "1.3.0"))
+        apk.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            verify.release_info(self.root, apk, checksums)
+
     def test_package_and_versions(self):
         good = "package: name='com.modavd.applist' versionCode='2' versionName='1.1.0' compileSdkVersion='36'"
         verify.check_manifest(good, "2", "1.1.0")
