@@ -24,6 +24,7 @@ import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Process;
@@ -84,6 +85,8 @@ public final class MainActivity extends Activity {
     private int draggingPosition = AdapterView.INVALID_POSITION;
     private int hiddenPosition = AdapterView.INVALID_POSITION;
     private int pendingTargetPosition = AdapterView.INVALID_POSITION;
+    private List<AppEntry> preDragApps;
+    private int preDragPosition = AdapterView.INVALID_POSITION;
     private View dragView;
     private int dragViewWidth;
     private int dragViewHeight;
@@ -147,7 +150,7 @@ public final class MainActivity extends Activity {
         grid.setPadding(dp(8), dp(16), dp(8), dp(16));
         grid.setClipToPadding(false);
         grid.setClipChildren(false);
-        grid.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        grid.setSelector(createGridSelector());
         adapter = new AppAdapter();
         grid.setAdapter(adapter);
         grid.setOnItemClickListener((parent, view, position, id) -> launch(apps.get(position)));
@@ -193,7 +196,7 @@ public final class MainActivity extends Activity {
     @Override protected void onPause() {
         pendingLongPressPosition = AdapterView.INVALID_POSITION;
         dismissAppMenu(false);
-        finishDrag(true, false);
+        finishDrag(false, false);
         super.onPause();
     }
 
@@ -375,11 +378,7 @@ public final class MainActivity extends Activity {
         int homeW = home.getWidth() - home.getPaddingLeft() - home.getPaddingRight();
         int homeH = home.getHeight() - home.getPaddingTop() - home.getPaddingBottom();
         int popupW = dp(220);
-        int maxCardH = Math.max(dp(120), homeH / 2);
-        card.measure(
-                View.MeasureSpec.makeMeasureSpec(popupW, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(maxCardH, View.MeasureSpec.AT_MOST));
-        int cardH = Math.min(card.getMeasuredHeight(), maxCardH);
+        int margin = dp(12);
 
         int[] anchorLoc = new int[2];
         int[] homeLoc = new int[2];
@@ -390,14 +389,31 @@ public final class MainActivity extends Activity {
         int anchorCenterX = anchorLeft + anchor.getWidth() / 2;
 
         int x = anchorCenterX - popupW / 2;
-        x = Math.max(dp(12), Math.min(x, homeW - popupW - dp(12)));
+        x = Math.max(margin, Math.min(x, Math.max(margin, homeW - popupW - margin)));
 
         int caretW = dp(16);
         int caretH = dp(8);
         int yBelow = anchorTop + anchor.getHeight();
-        int yAbove = anchorTop - cardH - caretH;
-        boolean below = (yBelow + cardH + caretH <= homeH - dp(12) || yAbove < dp(12));
-        int y = below ? yBelow : yAbove;
+        int spaceBelow = Math.max(0, (homeH - margin) - (yBelow + caretH));
+        int spaceAbove = Math.max(0, (anchorTop - margin) - caretH);
+        int maxAvailable = Math.max(spaceBelow, spaceAbove);
+
+        card.measure(
+                View.MeasureSpec.makeMeasureSpec(popupW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(maxAvailable, View.MeasureSpec.AT_MOST));
+        int desiredCardH = card.getMeasuredHeight();
+        boolean below = desiredCardH <= spaceBelow
+                || (desiredCardH > spaceAbove && spaceBelow >= spaceAbove);
+        int sideMaxH = below ? spaceBelow : spaceAbove;
+        int cardH = Math.min(desiredCardH, sideMaxH);
+        if (desiredCardH > sideMaxH) {
+            card.measure(
+                    View.MeasureSpec.makeMeasureSpec(popupW, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(cardH, View.MeasureSpec.EXACTLY));
+        }
+        int y = below ? yBelow : (anchorTop - cardH - caretH);
+        int maxY = Math.max(margin, homeH - margin - (cardH + caretH));
+        y = Math.max(margin, Math.min(y, maxY));
 
         LinearLayout wrapper = new LinearLayout(this);
         wrapper.setOrientation(LinearLayout.VERTICAL);
@@ -622,7 +638,7 @@ public final class MainActivity extends Activity {
             case MotionEvent.ACTION_CANCEL:
                 pendingLongPressPosition = AdapterView.INVALID_POSITION;
                 if (isDragging) {
-                    finishDrag(true, true);
+                    finishDrag(false, true);
                 }
                 return true;
             default:
@@ -636,6 +652,20 @@ public final class MainActivity extends Activity {
 
     private float gridOffsetY() {
         return grid.getTop() - home.getPaddingTop();
+    }
+
+    private Drawable createGridSelector() {
+        GradientDrawable focused = new GradientDrawable();
+        focused.setColor(0x2EFFFFFF);
+        focused.setStroke(dp(1), 0x80FFFFFF);
+        focused.setCornerRadius(dp(16));
+
+        StateListDrawable selector = new StateListDrawable();
+        selector.addState(
+                new int[] { android.R.attr.state_focused, android.R.attr.state_enabled },
+                focused);
+        selector.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
+        return selector;
     }
 
     private View createDropPlaceholder() {
@@ -723,6 +753,8 @@ public final class MainActivity extends Activity {
                 .start();
 
         isDragging = true;
+        preDragApps = new ArrayList<>(apps);
+        preDragPosition = position;
         draggingPosition = position;
         hiddenPosition = position;
         cell.setVisibility(View.INVISIBLE);
@@ -889,26 +921,34 @@ public final class MainActivity extends Activity {
             grid.removeCallbacks(autoScrollRunnable);
             grid.removeCallbacks(pendingReorderRunnable);
         }
-        if (isDragging
-                && pendingTargetPosition != AdapterView.INVALID_POSITION
-                && draggingPosition != AdapterView.INVALID_POSITION
-                && pendingTargetPosition != draggingPosition) {
-            int pending = pendingTargetPosition;
-            pendingTargetPosition = AdapterView.INVALID_POSITION;
-            commitReorder(pending);
-        } else {
-            pendingTargetPosition = AdapterView.INVALID_POSITION;
-        }
+        pendingTargetPosition = AdapterView.INVALID_POSITION;
 
         isDragging = false;
         int pos = draggingPosition;
         draggingPosition = AdapterView.INVALID_POSITION;
+
+        boolean restoredOrder = false;
+        if (!save && preDragApps != null) {
+            if (pos != preDragPosition || !apps.equals(preDragApps)) {
+                apps.clear();
+                apps.addAll(preDragApps);
+                pos = preDragPosition;
+                hiddenPosition = pos;
+                restoredOrder = true;
+                adapter.notifyDataSetChanged();
+            }
+        }
+        preDragApps = null;
+        preDragPosition = AdapterView.INVALID_POSITION;
+
         if (pos == AdapterView.INVALID_POSITION && dragView == null && dropPlaceholder == null) return;
+
+        boolean animateDrop = animate && !restoredOrder;
 
         final View placeholder = dropPlaceholder;
         dropPlaceholder = null;
         if (placeholder != null) {
-            if (animate) {
+            if (animateDrop) {
                 placeholder.animate()
                         .alpha(0f)
                         .scaleX(0.86f)
@@ -930,7 +970,8 @@ public final class MainActivity extends Activity {
             saveOrder();
         }
 
-        if (animate && dragView != null && targetCell != null) {
+        if (animateDrop && dragView != null && targetCell != null) {
+            final int targetPos = pos;
             final View floating = dragView;
             dragView = null;
             floating.animate()
@@ -942,9 +983,9 @@ public final class MainActivity extends Activity {
                     .setDuration(190)
                     .setInterpolator(easeOut)
                     .withEndAction(() -> {
-                        if (hiddenPosition == pos) {
+                        if (hiddenPosition == targetPos) {
                             hiddenPosition = AdapterView.INVALID_POSITION;
-                            View landed = grid.getChildAt(pos - grid.getFirstVisiblePosition());
+                            View landed = grid.getChildAt(targetPos - grid.getFirstVisiblePosition());
                             if (landed != null) {
                                 landed.setAlpha(1f);
                                 landed.setScaleX(1f);
