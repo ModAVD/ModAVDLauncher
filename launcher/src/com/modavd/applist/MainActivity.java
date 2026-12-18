@@ -80,6 +80,7 @@ public final class MainActivity extends Activity {
     private float lastTouchY;
     private FrameLayout menuOverlay;
     private View menuCard;
+    private LinearLayout menuItems;
     private View menuAnchor;
     private int menuAnchorPosition = AdapterView.INVALID_POSITION;
     private boolean menuBelow;
@@ -159,9 +160,10 @@ public final class MainActivity extends Activity {
         grid.setAdapter(adapter);
         grid.setOnItemClickListener((parent, view, position, id) -> launch(apps.get(position)));
         grid.setOnItemLongClickListener((parent, view, position, id) -> {
-            boolean fromTouch = gridTouchActive && grid.isInTouchMode();
-            showAppMenu(apps.get(position), view, position, !fromTouch);
-            if (fromTouch) {
+            // Mouse presses reach the same grid touch listener outside Android's touch mode.
+            boolean fromPointer = gridTouchActive;
+            showAppMenu(apps.get(position), view, position, !fromPointer);
+            if (fromPointer) {
                 pendingLongPressPosition = position;
                 dragStartX = lastTouchX;
                 dragStartY = lastTouchY;
@@ -300,6 +302,7 @@ public final class MainActivity extends Activity {
         final View card = menuCard;
         menuOverlay = null;
         menuCard = null;
+        menuItems = null;
         if (overlay == null) return;
         if (card != null && card.hasFocus() && !grid.isInTouchMode()) grid.requestFocus();
         if (!animate || card == null) {
@@ -474,6 +477,7 @@ public final class MainActivity extends Activity {
 
         menuOverlay = overlay;
         menuCard = wrapper;
+        menuItems = list;
         menuAnchor = anchor;
         menuAnchorPosition = position;
         menuBelow = below;
@@ -628,8 +632,28 @@ public final class MainActivity extends Activity {
         startActivity(intent);
     }
 
+    private void moveAppMenuFocus(int step) {
+        LinearLayout items = menuItems;
+        View current = items.getFocusedChild();
+        int i = current == null ? (step > 0 ? 0 : items.getChildCount() - 1)
+                : items.indexOfChild(current) + step;
+        for (; i >= 0 && i < items.getChildCount(); i += step) {
+            View row = items.getChildAt(i);
+            if (row.isFocusable() && row.requestFocus()) return;
+        }
+    }
+
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
+        if (menuItems != null && (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
+                || code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            // Gate both halves; focus can move only inside the vertical list, skipping its divider.
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (code == KeyEvent.KEYCODE_DPAD_UP) moveAppMenuFocus(-1);
+                if (code == KeyEvent.KEYCODE_DPAD_DOWN) moveAppMenuFocus(1);
+            }
+            return true;
+        }
         if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
                 || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             boolean openingKey = gridConfirmDownTime == event.getDownTime();
